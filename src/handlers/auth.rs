@@ -1,4 +1,10 @@
-use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
+use axum::{
+    extract::{Request, State},
+    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    Json,
+};
 use chrono::{Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use redis::AsyncCommands;
@@ -316,9 +322,54 @@ pub fn decode_token(token: &str, secret: &str) -> Result<Claims, jsonwebtoken::e
     Ok(claims)
 }
 
+/// The caller's user id from a valid `Bearer` access token.
+fn user_id_from_headers(headers: &HeaderMap, secret: &str) -> Option<Uuid> {
+    let (scheme, token) = headers.get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let claims = decode_token(token, secret).ok()?;
+    (claims.token_type == "access").then_some(claims.sub)
+}
+
+/// Rejects requests without a valid access token; passes the caller's id on as `Extension<Uuid>`.
+pub async fn require_auth(State(secret): State<String>, mut req: Request, next: Next) -> Response {
+    match user_id_from_headers(req.headers(), &secret) {
+        Some(user_id) => {
+            req.extensions_mut().insert(user_id);
+            next.run(req).await
+        }
+        None => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "Missing or invalid access token"})),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bearer(token: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn caller_comes_from_access_token() {
+        let id = Uuid::new_v4();
+        let access = create_access_token(id, "a@b.c", "s", 1).unwrap();
+        let refresh = create_refresh_token(id, "a@b.c", "s", 1).unwrap();
+        assert_eq!(user_id_from_headers(&bearer(&access), "s"), Some(id));
+        assert_eq!(user_id_from_headers(&bearer(&access), "other"), None);
+        assert_eq!(user_id_from_headers(&bearer(&refresh), "s"), None);
+        assert_eq!(user_id_from_headers(&HeaderMap::new(), "s"), None);
+        let mut lower = HeaderMap::new();
+        lower.insert(AUTHORIZATION, format!("bearer {access}").parse().unwrap());
+        assert_eq!(user_id_from_headers(&lower, "s"), Some(id));
+    }
 
     #[test]
     fn token_round_trip() {
@@ -328,5 +379,40 @@ mod tests {
         assert_eq!(claims.sub, id);
         assert_eq!(claims.token_type, "access");
         assert!(decode_token(&token, "wrong").is_err());
+    }
+
+    #[tokio::test]
+    async fn require_auth_guards_routes() {
+        use axum::{body::Body, http::Request, routing::get, Extension, Router};
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route(
+                "/",
+                get(|Extension(id): Extension<Uuid>| async move { id.to_string() }),
+            )
+            .route_layer(axum::middleware::from_fn_with_state(
+                "s".to_string(),
+                require_auth,
+            ));
+        let call = |auth: Option<String>| {
+            let app = app.clone();
+            async move {
+                let mut req = Request::builder().uri("/");
+                if let Some(t) = auth {
+                    req = req.header(AUTHORIZATION, format!("Bearer {t}"));
+                }
+                app.oneshot(req.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        let id = Uuid::new_v4();
+        let access = create_access_token(id, "a@b.c", "s", 1).unwrap();
+        let refresh = create_refresh_token(id, "a@b.c", "s", 1).unwrap();
+        assert_eq!(call(Some(access)).await, StatusCode::OK);
+        assert_eq!(call(Some(refresh)).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(None).await, StatusCode::UNAUTHORIZED);
     }
 }
