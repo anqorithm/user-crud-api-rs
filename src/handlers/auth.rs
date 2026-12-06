@@ -204,8 +204,8 @@ pub async fn refresh(
     Json(request): Json<RefreshRequest>,
 ) -> impl IntoResponse {
     let claims = match decode_token(&request.refresh_token, &state.settings.jwt_secret) {
-        Ok(c) => c,
-        Err(_) => {
+        Ok(c) if c.token_type == "refresh" => c,
+        _ => {
             let response = (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({"error": "Invalid token"})),
