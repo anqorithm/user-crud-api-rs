@@ -315,3 +315,18 @@ pub fn decode_token(token: &str, secret: &str) -> Result<Claims, jsonwebtoken::e
     }
     Ok(claims)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_round_trip() {
+        let id = Uuid::new_v4();
+        let token = create_access_token(id, "a@b.c", "secret", 1).unwrap();
+        let claims = decode_token(&token, "secret").unwrap();
+        assert_eq!(claims.sub, id);
+        assert_eq!(claims.token_type, "access");
+        assert!(decode_token(&token, "wrong").is_err());
+    }
+}
