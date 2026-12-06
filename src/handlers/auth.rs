@@ -324,11 +324,10 @@ pub fn decode_token(token: &str, secret: &str) -> Result<Claims, jsonwebtoken::e
 
 /// The caller's user id from a valid `Bearer` access token.
 fn user_id_from_headers(headers: &HeaderMap, secret: &str) -> Option<Uuid> {
-    let token = headers
-        .get(AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")?;
+    let (scheme, token) = headers.get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
     let claims = decode_token(token, secret).ok()?;
     (claims.token_type == "access").then_some(claims.sub)
 }
@@ -367,6 +366,9 @@ mod tests {
         assert_eq!(user_id_from_headers(&bearer(&access), "other"), None);
         assert_eq!(user_id_from_headers(&bearer(&refresh), "s"), None);
         assert_eq!(user_id_from_headers(&HeaderMap::new(), "s"), None);
+        let mut lower = HeaderMap::new();
+        lower.insert(AUTHORIZATION, format!("bearer {access}").parse().unwrap());
+        assert_eq!(user_id_from_headers(&lower, "s"), Some(id));
     }
 
     #[test]
