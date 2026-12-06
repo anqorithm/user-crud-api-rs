@@ -4,6 +4,7 @@ mod handlers;
 mod models;
 
 use axum::{
+    middleware,
     routing::{delete, get, patch, post},
     Router,
 };
@@ -32,11 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         settings: settings.clone(),
     };
 
-    let app = Router::new()
-        .route("/health", get(|| async { "OK" }))
-        .route("/api/v1/auth/register", post(auth::register))
-        .route("/api/v1/auth/login", post(auth::login))
-        .route("/api/v1/auth/refresh", post(auth::refresh))
+    let protected = Router::new()
         .route("/api/v1/users", get(users::list_users_handler))
         .route("/api/v1/users/:id", get(users::get_user_handler))
         .route("/api/v1/users", post(users::create_user_handler))
@@ -47,6 +44,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/tasks/:id", get(tasks::get_task_handler))
         .route("/api/v1/tasks/:id", patch(tasks::update_task_handler))
         .route("/api/v1/tasks/:id", delete(tasks::delete_task_handler))
+        .route_layer(middleware::from_fn_with_state(
+            settings.jwt_secret.clone(),
+            auth::require_auth,
+        ));
+
+    let app = Router::new()
+        .route("/health", get(|| async { "OK" }))
+        .route("/api/v1/auth/register", post(auth::register))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/refresh", post(auth::refresh))
+        .merge(protected)
         .with_state(state)
         .layer(
             CorsLayer::new()

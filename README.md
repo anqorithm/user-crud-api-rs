@@ -267,19 +267,21 @@ APP__JWT_REFRESH_EXPIRATION_DAYS=7
 
 ### Users
 
+User and task routes need an `Authorization: Bearer <access_token>` header. You can only update or delete your own account, and you only see your own tasks.
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/v1/users` | List all users |
 | `GET` | `/api/v1/users/{id}` | Get user by ID |
 | `POST` | `/api/v1/users` | Create user |
-| `PATCH` | `/api/v1/users/{id}` | Update user |
-| `DELETE` | `/api/v1/users/{id}` | Delete user |
+| `PATCH` | `/api/v1/users/{id}` | Update your own user |
+| `DELETE` | `/api/v1/users/{id}` | Delete your own user |
 
 ### Tasks
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/v1/tasks` | List tasks |
+| `GET` | `/api/v1/tasks` | List your tasks |
 | `GET` | `/api/v1/tasks/{id}` | Get task by ID |
 | `POST` | `/api/v1/tasks` | Create task |
 | `PATCH` | `/api/v1/tasks/{id}` | Update task |

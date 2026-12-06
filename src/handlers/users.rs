@@ -2,7 +2,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
+    Extension, Json,
 };
 use redis::AsyncCommands;
 use serde::Deserialize;
@@ -119,9 +119,17 @@ pub async fn list_users_handler(
 
 pub async fn update_user_handler(
     State(state): State<AppState>,
+    Extension(caller): Extension<Uuid>,
     Path(user_id): Path<Uuid>,
     Json(update_data): Json<UserUpdate>,
 ) -> impl IntoResponse {
+    if caller != user_id {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "You can only change your own account"})),
+        )
+            .into_response();
+    }
     let existing: Option<User> = sqlx::query_as("SELECT * FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(&state.pool)
@@ -179,8 +187,16 @@ pub async fn update_user_handler(
 
 pub async fn delete_user_handler(
     State(state): State<AppState>,
+    Extension(caller): Extension<Uuid>,
     Path(user_id): Path<Uuid>,
 ) -> impl IntoResponse {
+    if caller != user_id {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "You can only change your own account"})),
+        )
+            .into_response();
+    }
     let result = sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(user_id)
         .execute(&state.pool)
