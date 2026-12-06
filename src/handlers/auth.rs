@@ -257,7 +257,7 @@ pub async fn refresh(
         .into_response()
 }
 
-fn create_access_token(
+pub(crate) fn create_access_token(
     user_id: Uuid,
     email: &str,
     secret: &str,
@@ -279,7 +279,7 @@ fn create_access_token(
     )
 }
 
-fn create_refresh_token(
+pub(crate) fn create_refresh_token(
     user_id: Uuid,
     email: &str,
     secret: &str,

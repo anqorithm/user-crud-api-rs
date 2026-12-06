@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::IntoResponse,
     Json,
 };
@@ -10,6 +10,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::db::AppState;
+use crate::handlers::auth::decode_token;
 use crate::models::{Task, TaskCreate, TaskResponse, TaskUpdate};
 
 #[derive(Debug, Deserialize)]
@@ -18,11 +19,29 @@ pub struct PaginationQuery {
     pub page_size: Option<i64>,
 }
 
+/// The caller's user id from a valid `Bearer` access token.
+fn user_id_from_headers(headers: &HeaderMap, secret: &str) -> Option<Uuid> {
+    let token = headers
+        .get(AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")?;
+    let claims = decode_token(token, secret).ok()?;
+    (claims.token_type == "access").then_some(claims.sub)
+}
+
 pub async fn create_task_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(task_data): Json<TaskCreate>,
 ) -> impl IntoResponse {
-    let user_id = Uuid::new_v4();
+    let Some(user_id) = user_id_from_headers(&headers, &state.settings.jwt_secret) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "Missing or invalid access token"})),
+        )
+            .into_response();
+    };
     let priority = task_data.priority.unwrap_or(1);
 
     let task_row: Option<Task> = sqlx::query_as(
@@ -195,5 +214,28 @@ pub async fn delete_task_handler(
             Json(json!({"error": "Database error"})),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handlers::auth::{create_access_token, create_refresh_token};
+
+    fn bearer(token: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn owner_comes_from_access_token() {
+        let id = Uuid::new_v4();
+        let access = create_access_token(id, "a@b.c", "s", 1).unwrap();
+        let refresh = create_refresh_token(id, "a@b.c", "s", 1).unwrap();
+        assert_eq!(user_id_from_headers(&bearer(&access), "s"), Some(id));
+        assert_eq!(user_id_from_headers(&bearer(&access), "other"), None);
+        assert_eq!(user_id_from_headers(&bearer(&refresh), "s"), None);
+        assert_eq!(user_id_from_headers(&HeaderMap::new(), "s"), None);
     }
 }
