@@ -59,3 +59,61 @@ pub async fn init_db(pool: &PgPool) -> Result<(), sqlx::Error> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Task, User};
+
+    // Runs against the Postgres service in CI; skipped when DATABASE_URL is unset.
+    #[tokio::test]
+    async fn schema_and_row_decoding() {
+        let Ok(url) = std::env::var("DATABASE_URL") else {
+            eprintln!("DATABASE_URL unset, skipping");
+            return;
+        };
+        let pool = create_pool(&url).await.unwrap();
+        init_db(&pool).await.unwrap();
+        init_db(&pool).await.unwrap(); // idempotent
+
+        let email = format!("{}@test.local", uuid::Uuid::new_v4());
+        let user: User = sqlx::query_as(
+            "INSERT INTO users (name, email, age, hashed_password) VALUES ($1, $2, $3, $4) RETURNING *",
+        )
+        .bind("Test")
+        .bind(&email)
+        .bind(Some(30))
+        .bind("hash")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(user.email, email);
+        assert_eq!(user.age, Some(30));
+        assert!(user.is_active && !user.is_superuser);
+
+        let task: Task = sqlx::query_as(
+            "INSERT INTO tasks (title, description, user_id) VALUES ($1, $2, $3) RETURNING *",
+        )
+        .bind("t")
+        .bind(None::<String>)
+        .bind(user.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(task.user_id, user.id);
+        assert_eq!(task.priority, 1);
+        assert_eq!(task.description, None);
+
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(user.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tasks WHERE user_id = $1")
+            .bind(user.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left.0, 0, "tasks should cascade on user delete");
+    }
+}
